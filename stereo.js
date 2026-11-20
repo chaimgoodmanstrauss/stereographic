@@ -20,16 +20,17 @@
   /* ---------- styles (scoped) ---------- */
   const style = document.createElement("style");
   style.textContent = `
-#cgs-stereo{background:${COL.bg};border-radius:10px;overflow:hidden;font:14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:${COL.curve};max-width:100%}
+#cgs-stereo{position:relative;background:${COL.bg};border-radius:10px;overflow:hidden;font:14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:${COL.curve};max-width:100%}
 #cgs-stereo .stage{position:relative}
 #cgs-stereo canvas{display:block;width:100%;touch-action:none;cursor:grab;position:relative}
 #cgs-stereo canvas.gl{position:absolute;left:0;top:0;pointer-events:none}
 #cgs-stereo canvas.drag{cursor:grabbing}
-#cgs-stereo .bar{display:grid;grid-template-columns:repeat(var(--cols,3),auto);gap:6px;justify-content:center;padding:8px 12px 12px}
+#cgs-stereo[data-standalone]{position:fixed;inset:0;border-radius:0}
+#cgs-stereo .bar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:grid;grid-template-columns:repeat(var(--cols,3),auto);gap:6px;padding:6px;border-radius:14px;background:rgba(242,249,217,.78);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);box-shadow:0 1px 6px rgba(59,27,94,.18)}
 #cgs-stereo button svg{display:block;width:34px;height:34px}
-#cgs-stereo button{font:inherit;font-size:13px;padding:4px 6px;border-radius:10px;border:1.5px solid ${COL.curve};background:transparent;color:${COL.curve};cursor:pointer;margin:0;line-height:1.3;text-transform:none;letter-spacing:0;box-shadow:none}
+#cgs-stereo button{font:inherit;font-size:13px;padding:4px 6px;border-radius:10px;border:1.5px solid ${COL.curve};background:rgba(242,249,217,.6);color:${COL.curve};cursor:pointer;margin:0;line-height:1.3;text-transform:none;letter-spacing:0;box-shadow:none}
 #cgs-stereo button[hidden],#cgs-stereo canvas[hidden]{display:none}
-#cgs-stereo button:hover{background:rgba(59,27,94,.08)}
+#cgs-stereo button:hover{background:#e6eecb}
 #cgs-stereo button[aria-pressed=true]{background:${COL.curve};color:${COL.bg}}
 #cgs-stereo button:focus-visible{outline:2px solid ${COL.ray};outline-offset:2px}`;
   document.head.appendChild(style);
@@ -57,6 +58,7 @@
   const len = (a) => Math.hypot(a[0], a[1], a[2]);
   const norm = (a) => mul(a, 1 / len(a));
   const matVec = (m, v) => [dot(m[0], v), dot(m[1], v), dot(m[2], v)];
+  const matTVec = (m, v) => [0, 1, 2].map((j) => m[0][j] * v[0] + m[1][j] * v[1] + m[2][j] * v[2]);
   const matMul = (a, b) => a.map((row) => [0, 1, 2].map((j) => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
   function axisAngle(k, t) {
     const [x, y, z] = norm(k), c = Math.cos(t), s = Math.sin(t), C = 1 - c;
@@ -111,13 +113,15 @@
   /* ---------- state ---------- */
   const C = [0, 0, 1]; // sphere centre (radius 1, resting on z=0)
   const N = [0, 0, 2]; // projection pole
-  const LIM = 40; // plane points farther than this are dropped
+  const LIM = 150; // plane points farther than this are dropped (well past the canvas edge)
   let poly = build(POLYS[4][1]);
   let current = 4;
   let R = matMul(axisAngle([1, 0.3, 0], 0.5), axisAngle([0, 0, 1], 0.3)); // generic start: no vertex at N
   // fixed viewpoint (matches the reference drawing)
   const cam = { yaw: -1.25, pitch: 0.42, dist: 11, target: [0, 0.3, 0.55] };
   let spinning = true;
+  let earthPt = null; // Earth mode: the ray's point on the globe, in globe coordinates
+  const handles = { S: null, P: null }; // their screen positions when visible
   let W = 0, H = 0, F = 1, eye, fwd, rgt, up;
 
   /* ---------- buttons ---------- */
@@ -234,7 +238,7 @@ void main() {
   vec2 P = (eye + tp * d).xy;
   float r2 = dot(P, P), s = 4.0 / (r2 + 4.0);
   vec3 pc = texel(vec3(s * P, 1.0 - 2.0 * s));
-  float fade = d.z < -1e-4 ? 1.0 - smoothstep(LIM * 0.5, LIM, sqrt(r2)) : 0.0;
+  float fade = d.z < -1e-4 ? 1.0 - smoothstep(LIM * 6.0, LIM * 20.0, sqrt(r2)) : 0.0; // map runs out to the horizon
   vec3 col = mix(bg, pc, 0.92 * fade);
   outc = vec4(mix(col, sc, cov), 1.0);
 }`;
@@ -470,11 +474,30 @@ void main() {
       sphereScreen = sphereOutline();
       if (!earthReady) return;
       drawEarth(light);
-      const pole = { p: N, r: 1.68 * lw, rgb: POLE_RGB };
-      pole.q = project(N);
-      pole.z = dot(sub(N, eye), fwd);
-      const t = traceBall(pole, light, toEyeC);
-      blit(t, t.vis);
+      // faint outline of the globe
+      sphereOutline();
+      ctx.strokeStyle = "rgba(90,90,96,0.45)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // one ray from N through a point S on the Earth (fixed to the globe) to its image P on the plane
+      if (!earthPt) earthPt = matTVec(R, norm(add(add(mul(toEyeC, 0.8), mul(rgt, 0.3)), [0, 0, -0.45])));
+      const S = add(C, matVec(R, earthPt)), P = stereo(S);
+      const showP = Math.hypot(P[0], P[1]) <= LIM;
+      if (showP) {
+        const pts = [];
+        for (let k = 0; k <= 80; k++) pts.push(add(N, mul(sub(P, N), k / 80)));
+        strokeRuns(runs(pts, true), false, COL.ray, lw * 0.75);
+      }
+      const balls = [{ p: N, r: 1.68 * lw, rgb: POLE_RGB }, { p: S, r: 1.6 * lw, rgb: NUB_RGB }];
+      if (showP) balls.push({ p: P, r: 1.6 * lw, rgb: NUB_RGB });
+      for (const b of balls) { b.q = project(b.p); b.z = dot(sub(b.p, eye), fwd); }
+      balls.filter((b) => b.q && b.z > 0.1).sort((a, b) => b.z - a.z).forEach((b) => { const t = traceBall(b, light, toEyeC); blit(t, t.vis); });
+      handles.S = !hidden(S) && project(S);
+      handles.P = showP && !hidden(P) && project(P);
+      // light halo so the draggable points read against the map
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = 1.5;
+      for (const q of [handles.S, handles.P]) if (q) { ctx.beginPath(); ctx.arc(q[0], q[1], 1.6 * lw + 1.5, 0, 2 * Math.PI); ctx.stroke(); }
       return;
     }
     ctx.fillStyle = COL.bg;
@@ -541,9 +564,11 @@ void main() {
   // smoothly with width (no breakpoint jump), so a scrollbar appearing can't make it flip back and forth.
   let DPR = 0;
   function resize() {
-    const w = Math.max(200, Math.round(host.getBoundingClientRect().width) || 600);
+    const rect = host.getBoundingClientRect();
+    const w = Math.max(200, Math.round(rect.width) || 600);
     const k = Math.min(1, Math.max(0, (w - 400) / 300)); // 0 on phones … 1 on wide screens
-    const h = Math.round(Math.min(640, Math.max(300, w * (0.95 - 0.35 * k))));
+    // standalone: the canvas is the whole window; embedded: its height follows the width
+    const h = standalone ? Math.max(200, Math.round(rect.height) || 600) : Math.round(Math.min(640, Math.max(300, w * (0.95 - 0.35 * k))));
     const dpr = window.devicePixelRatio || 1;
     if (w === W && h === H && dpr === DPR) return;
     W = w; H = h; DPR = dpr;
@@ -552,6 +577,8 @@ void main() {
     canvas.style.height = H + "px";
     // fit about ±(4.2…6.2) × ±(4.2…3.6) scene units at distance 11
     F = Math.min(W / 2 / (4.2 + 2 * k), H / 2 / (4.2 - 0.6 * k)) * 11;
+    // look down a little more on tall windows so the plane's horizon stays above the top edge
+    cam.pitch = Math.min(1.2, Math.max(0.42, Math.atan((H / 2 + 12) / F)));
     draw();
   }
   let resizeQueued = false;
@@ -567,26 +594,58 @@ void main() {
     mq.addEventListener("change", on);
   })();
   window.addEventListener("resize", queueResize);
-  // the WordPress embed opens on the Earth
-  if (!standalone && buttons.length > EARTH && initEarth()) {
-    current = EARTH;
-    buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === EARTH));
+  // the WordPress embed opens on the octahedron
+  if (!standalone) {
+    current = 2;
+    poly = build(POLYS[2][1]);
+    buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === 2));
   }
   new ResizeObserver(queueResize).observe(host);
   resize();
 
-  /* ---------- interaction: the view is fixed; dragging only rotates the polyhedron ---------- */
-  let dragId = null, lastPt = null;
+  /* ---------- interaction: the view is fixed. Dragging rotates the polyhedron / globe;
+     in Earth mode the ray's two points can be dragged on the globe and on the plane. ---------- */
+  let dragId = null, lastPt = null, dragWhat = null;
+  const screenRay = (x, y) => norm(add(add(mul(fwd, F), mul(rgt, x - W / 2)), mul(up, H / 2 - y)));
+  function handleAt(x, y) {
+    if (current !== EARTH) return null;
+    const near = (q) => q && Math.hypot(q[0] - x, q[1] - y) < 14;
+    return near(handles.S) ? "S" : near(handles.P) ? "P" : null;
+  }
+  function dragPoint(x, y) {
+    const d = screenRay(x, y);
+    let n;
+    if (dragWhat === "S") {
+      // front surface of the globe under the pointer, or the nearest point on its rim
+      const oc = sub(eye, C), b = dot(oc, d), disc = b * b - dot(oc, oc) + 1;
+      n = disc >= 0 ? norm(sub(add(eye, mul(d, -b - Math.sqrt(disc))), C)) : norm(sub(add(eye, mul(d, -b)), C));
+    } else {
+      if (d[2] > -1e-4) return;
+      let P = add(eye, mul(d, -eye[2] / d[2]));
+      const r = Math.hypot(P[0], P[1]), cap = LIM * 0.9;
+      if (r > cap) P = mul(P, cap / r);
+      const s = 4 / (P[0] * P[0] + P[1] * P[1] + 4); // inverse stereographic projection
+      n = [s * P[0], s * P[1], 1 - 2 * s];
+    }
+    earthPt = matTVec(R, n);
+    draw();
+  }
   canvas.addEventListener("pointerdown", (e) => {
     if (dragId !== null) return;
     spinning = false;
     dragId = e.pointerId;
     lastPt = [e.offsetX, e.offsetY];
+    dragWhat = handleAt(e.offsetX, e.offsetY) || "rotate";
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add("drag");
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (dragId === null) {
+      canvas.style.cursor = handleAt(e.offsetX, e.offsetY) ? "move" : "";
+      return;
+    }
     if (e.pointerId !== dragId) return;
+    if (dragWhat !== "rotate") return dragPoint(e.offsetX, e.offsetY);
     const dx = e.offsetX - lastPt[0], dy = e.offsetY - lastPt[1];
     lastPt = [e.offsetX, e.offsetY];
     const drag = add(mul(rgt, dx), mul(up, -dy)), m = len(drag);

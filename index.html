@@ -6,13 +6,11 @@
 <title>Stereographic Projection</title>
 <style>
   :root { color-scheme: light; }
-  html { overflow-y: scroll; }
-  html, body { margin: 0; background: #f2f9d9; }
-  main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #f2f9d9; }
 </style>
 </head>
 <body>
-<main><div id="cgs-stereo" data-standalone></div></main>
+<div id="cgs-stereo" data-standalone></div>
 <script>document.head.appendChild(Object.assign(document.createElement("script"), { src: "stereo.js?v=" + Date.now() }));</script>
 </body>
 </html>
