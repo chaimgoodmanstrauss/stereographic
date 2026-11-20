@@ -498,7 +498,7 @@ void main() {
     }
     const many = V.length > 24, rayW = lw * (many ? 0.45 : 0.6);
     // little balls: north pole, and vertex nubs on the sphere and on the plane (nub diameter ≈ 1.3 × line width)
-    const nubR = 0.65 * lw, balls = [{ p: N, r: 1.68 * lw, rgb: POLE_RGB }];
+    const nubR = 1.3 * lw, balls = [{ p: N, r: 1.68 * lw, rgb: POLE_RGB }];
     for (const v of V) {
       const s = add(C, v), p = stereo(s);
       balls.push({ p: s, r: nubR, rgb: NUB_RGB });
