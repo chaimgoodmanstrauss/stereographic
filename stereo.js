@@ -25,11 +25,10 @@
 #cgs-stereo canvas{display:block;width:100%;touch-action:none;cursor:grab;position:relative}
 #cgs-stereo canvas.gl{position:absolute;left:0;top:0;pointer-events:none}
 #cgs-stereo canvas.drag{cursor:grabbing}
-#cgs-stereo .bar{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:8px 12px 12px}
-#cgs-stereo .br{flex-basis:100%;height:0}
+#cgs-stereo .bar{display:grid;grid-template-columns:repeat(var(--cols,3),auto);gap:6px;justify-content:center;padding:8px 12px 12px}
 #cgs-stereo button svg{display:block;width:34px;height:34px}
 #cgs-stereo button{font:inherit;font-size:13px;padding:4px 6px;border-radius:10px;border:1.5px solid ${COL.curve};background:transparent;color:${COL.curve};cursor:pointer;margin:0;line-height:1.3;text-transform:none;letter-spacing:0;box-shadow:none}
-#cgs-stereo button[hidden],#cgs-stereo .br[hidden],#cgs-stereo canvas[hidden]{display:none}
+#cgs-stereo button[hidden],#cgs-stereo canvas[hidden]{display:none}
 #cgs-stereo button:hover{background:rgba(59,27,94,.08)}
 #cgs-stereo button[aria-pressed=true]{background:${COL.curve};color:${COL.bg}}
 #cgs-stereo button:focus-visible{outline:2px solid ${COL.ray};outline-offset:2px}`;
@@ -175,8 +174,6 @@
   // Earth: on its own row (the default in the WordPress embed)
   const EARTH = POLYS.length;
   if (window.WebGL2RenderingContext) {
-    const br = document.createElement("span");
-    br.className = "br";
     const b = document.createElement("button");
     b.type = "button";
     b.innerHTML = EARTH_ICON;
@@ -184,9 +181,17 @@
     b.setAttribute("aria-label", "Earth");
     b.setAttribute("aria-pressed", false);
     b.onclick = () => select(EARTH);
-    bar.append(br, b);
+    bar.append(b);
     buttons.push(b);
   }
+
+  // equal rows: the fewest columns (3–5) that divide the visible buttons evenly
+  function layoutBar() {
+    const n = buttons.filter((b) => !b.hidden).length;
+    const cols = [3, 4, 5].find((c) => n % c === 0) || (n < 3 ? n : 3);
+    bar.style.setProperty("--cols", cols);
+  }
+  layoutBar();
 
   /* ---------- Earth: WebGL ray-traced bitmap sphere + its stereographic image on the plane ---------- */
   let gl = null, glProg = null, glU = {}, earthReady = false;
@@ -269,6 +274,7 @@ void main() {
     // if the picture can't be used (e.g. embedded on another site without CORS), drop the Earth option
     img.onerror = () => {
       buttons[EARTH].hidden = true;
+      layoutBar();
       if (current === EARTH) select(4);
     };
     img.crossOrigin = "anonymous";
