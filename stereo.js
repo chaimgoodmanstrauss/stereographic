@@ -6,6 +6,7 @@
    The sphere, plane and viewpoint are fixed; dragging anywhere rotates the polyhedron. */
 (function () {
   "use strict";
+  const BASE = (document.currentScript && document.currentScript.src) || location.href;
   const host = document.getElementById("cgs-stereo");
   if (!host || host.dataset.ready) return;
   host.dataset.ready = "1";
@@ -20,11 +21,15 @@
   const style = document.createElement("style");
   style.textContent = `
 #cgs-stereo{background:${COL.bg};border-radius:10px;overflow:hidden;font:14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:${COL.curve};max-width:100%}
-#cgs-stereo canvas{display:block;width:100%;touch-action:none;cursor:grab}
+#cgs-stereo .stage{position:relative}
+#cgs-stereo canvas{display:block;width:100%;touch-action:none;cursor:grab;position:relative}
+#cgs-stereo canvas.gl{position:absolute;left:0;top:0;pointer-events:none}
 #cgs-stereo canvas.drag{cursor:grabbing}
 #cgs-stereo .bar{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:8px 12px 12px}
-#cgs-stereo button{font:inherit;font-size:13px;padding:5px 11px;border-radius:999px;border:1.5px solid ${COL.curve};background:transparent;color:${COL.curve};cursor:pointer;margin:0;line-height:1.3;text-transform:none;letter-spacing:0;box-shadow:none}
-#cgs-stereo button[hidden]{display:none}
+#cgs-stereo .br{flex-basis:100%;height:0}
+#cgs-stereo button svg{display:block;width:34px;height:34px}
+#cgs-stereo button{font:inherit;font-size:13px;padding:4px 6px;border-radius:10px;border:1.5px solid ${COL.curve};background:transparent;color:${COL.curve};cursor:pointer;margin:0;line-height:1.3;text-transform:none;letter-spacing:0;box-shadow:none}
+#cgs-stereo button[hidden],#cgs-stereo .br[hidden],#cgs-stereo canvas[hidden]{display:none}
 #cgs-stereo button:hover{background:rgba(59,27,94,.08)}
 #cgs-stereo button[aria-pressed=true]{background:${COL.curve};color:${COL.bg}}
 #cgs-stereo button:focus-visible{outline:2px solid ${COL.ray};outline-offset:2px}`;
@@ -32,9 +37,16 @@
 
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-label", "Stereographic projection of a polyhedron from a sphere onto a plane");
+  const glCanvas = document.createElement("canvas");
+  glCanvas.className = "gl";
+  glCanvas.hidden = true;
+  const stage = document.createElement("div");
+  stage.className = "stage";
+  stage.append(glCanvas, canvas);
   const bar = document.createElement("div");
   bar.className = "bar";
-  host.append(canvas, bar);
+  host.append(stage, bar);
+  const standalone = host.hasAttribute("data-standalone");
   const ctx = canvas.getContext("2d");
 
   /* ---------- vector helpers ---------- */
@@ -110,22 +122,173 @@
   let W = 0, H = 0, F = 1, eye, fwd, rgt, up;
 
   /* ---------- buttons ---------- */
-  const buttons = POLYS.map(([name], i) => {
+  // simple line drawing of a polyhedron for its button (back edges faint)
+  function polyIcon(gen) {
+    const { verts, edges } = build(gen);
+    const M = matMul(axisAngle([1, 0, 0], -0.45), axisAngle([0, 0, 1], 0.55));
+    const P = verts.map((v) => matVec(M, v));
+    const xy = (v) => `${(17 + 14.5 * v[0]).toFixed(2)} ${(17 - 14.5 * v[1]).toFixed(2)}`;
+    // faces = supporting planes through three vertices; an edge is drawn bold if it lies on a face toward the viewer (+z)
+    const faces = [];
+    for (let i = 0; i < P.length; i++)
+      for (let j = i + 1; j < P.length; j++)
+        for (let k = j + 1; k < P.length; k++) {
+          let n = cross(sub(P[j], P[i]), sub(P[k], P[i]));
+          if (len(n) < 1e-9) continue;
+          n = norm(n);
+          let d = dot(n, P[i]);
+          if (d < 0) { n = mul(n, -1); d = -d; }
+          if (P.some((v) => dot(n, v) > d + 1e-6) || faces.some((f) => dot(f.n, n) > 1 - 1e-6)) continue;
+          faces.push({ n, d });
+        }
+    const on = (f, v) => Math.abs(dot(f.n, v) - f.d) < 1e-6;
+    let front = "", back = "";
+    for (const [a, b] of edges) {
+      const seg = `M${xy(P[a])}L${xy(P[b])}`;
+      if (faces.some((f) => f.n[2] > 1e-6 && on(f, P[a]) && on(f, P[b]))) front += seg; else back += seg;
+    }
+    return `<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="${back}" stroke-width="1" opacity=".3"/><path d="${front}" stroke-width="1.6"/></svg>`;
+  }
+  const EARTH_ICON = `<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="17" cy="17" r="14.5"/><ellipse cx="17" cy="17" rx="6.5" ry="14.5"/><path d="M2.5 17h29M5 9.5h24M5 24.5h24" stroke-width="1.1"/></svg>`;
+  // the WordPress embed shows only the five Platonic solids
+  const wpHidden = (i) => !standalone && i >= 5;
+  const select = (i) => {
+    current = i;
+    if (i < POLYS.length) poly = build(POLYS[i][1]);
+    else if (!initEarth()) return;
+    buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === i));
+    draw();
+  };
+  const buttons = POLYS.map(([name, gen], i) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = name;
+    b.innerHTML = polyIcon(gen);
+    b.title = name;
+    b.setAttribute("aria-label", name);
     b.setAttribute("aria-pressed", i === current);
-    b.onclick = () => {
-      current = i;
-      poly = build(POLYS[i][1]);
-      buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === i));
-      draw();
-    };
-    // embedded (WordPress block): the last two polyhedra are only on the standalone page
-    if (!host.hasAttribute("data-standalone") && i >= POLYS.length - 2) b.hidden = true;
+    b.onclick = () => select(i);
+    if (wpHidden(i)) b.hidden = true;
     bar.appendChild(b);
     return b;
   });
+  // Earth: on its own row (the default in the WordPress embed)
+  const EARTH = POLYS.length;
+  if (window.WebGL2RenderingContext) {
+    const br = document.createElement("span");
+    br.className = "br";
+    const b = document.createElement("button");
+    b.type = "button";
+    b.innerHTML = EARTH_ICON;
+    b.title = "Earth";
+    b.setAttribute("aria-label", "Earth");
+    b.setAttribute("aria-pressed", false);
+    b.onclick = () => select(EARTH);
+    bar.append(br, b);
+    buttons.push(b);
+  }
+
+  /* ---------- Earth: WebGL ray-traced bitmap sphere + its stereographic image on the plane ---------- */
+  let gl = null, glProg = null, glU = {}, earthReady = false;
+  const VS = `#version 300 es
+in vec2 pos; void main(){ gl_Position = vec4(pos, 0.0, 1.0); }`;
+  const FS = `#version 300 es
+precision highp float;
+uniform vec3 eye, fwd, rgt, up, light, bg;
+uniform float F, W, H, dpr, LIM;
+uniform mat3 Rt;
+uniform sampler2D tex;
+out vec4 outc;
+const vec3 C = vec3(0.0, 0.0, 1.0);
+vec3 texel(vec3 n) {
+  n = Rt * n;
+  float u1 = atan(n.y, n.x) / 6.2831853 + 0.5, u2 = fract(u1 + 0.5);
+  float v = 0.5 - asin(clamp(n.z, -1.0, 1.0)) / 3.1415927;
+  vec2 dx = vec2(dFdx(u1), dFdx(v)), dy = vec2(dFdy(u1), dFdy(v));
+  float a = dFdx(u2), b = dFdy(u2);
+  if (abs(a) < abs(dx.x)) dx.x = a;   // no seam at the date line
+  if (abs(b) < abs(dy.x)) dy.x = b;
+  return textureGrad(tex, vec2(u1, v), dx, dy).rgb;
+}
+void main() {
+  vec2 p = gl_FragCoord.xy / dpr - vec2(W, H) * 0.5;
+  vec3 d = normalize(fwd * F + rgt * p.x + up * p.y);
+  // sphere
+  vec3 oc = eye - C;
+  float b = dot(oc, d), c = dot(oc, oc) - 1.0, disc = b * b - c;
+  float t = -b - sqrt(max(disc, 0.0));
+  vec3 n = normalize(eye + t * d - C);
+  float h = sqrt(max(dot(oc, oc) - b * b, 0.0)), pw = -b / (F * dpr);
+  float cov = clamp((1.0 - h) / pw + 0.5, 0.0, 1.0);
+  vec3 hv = normalize(light - d);
+  vec3 sc = texel(n) * (0.55 + 0.7 * max(dot(n, light), 0.0)) + 0.25 * pow(max(dot(n, hv), 0.0), 40.0);
+  // plane z = 0, pulled back to the sphere by inverse stereographic projection from N
+  float tp = d.z < -1e-4 ? -eye.z / d.z : 1e6;
+  vec2 P = (eye + tp * d).xy;
+  float r2 = dot(P, P), s = 4.0 / (r2 + 4.0);
+  vec3 pc = texel(vec3(s * P, 1.0 - 2.0 * s));
+  float fade = d.z < -1e-4 ? 1.0 - smoothstep(LIM * 0.5, LIM, sqrt(r2)) : 0.0;
+  vec3 col = mix(bg, pc, 0.92 * fade);
+  outc = vec4(mix(col, sc, cov), 1.0);
+}`;
+  function initEarth() {
+    if (gl) return true;
+    gl = glCanvas.getContext("webgl2");
+    if (!gl) return false;
+    const sh = (type, src) => {
+      const o = gl.createShader(type);
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(o));
+      return o;
+    };
+    glProg = gl.createProgram();
+    gl.attachShader(glProg, sh(gl.VERTEX_SHADER, VS));
+    gl.attachShader(glProg, sh(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(glProg);
+    gl.useProgram(glProg);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(glProg, "pos");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    for (const k of ["eye", "fwd", "rgt", "up", "light", "bg", "F", "W", "H", "dpr", "LIM", "Rt", "tex"]) glU[k] = gl.getUniformLocation(glProg, k);
+    const img = new Image();
+    img.onload = () => {
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const an = gl.getExtension("EXT_texture_filter_anisotropic");
+      if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+      earthReady = true;
+      draw();
+    };
+    // if the picture can't be used (e.g. embedded on another site without CORS), drop the Earth option
+    img.onerror = () => {
+      buttons[EARTH].hidden = true;
+      if (current === EARTH) select(4);
+    };
+    img.crossOrigin = "anonymous";
+    img.src = new URL("earth.jpg", BASE).href;
+    return true;
+  }
+  function drawEarth(light) {
+    glCanvas.width = canvas.width;
+    glCanvas.height = canvas.height;
+    glCanvas.style.height = H + "px";
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    gl.uniform3fv(glU.eye, eye); gl.uniform3fv(glU.fwd, fwd); gl.uniform3fv(glU.rgt, rgt); gl.uniform3fv(glU.up, up);
+    gl.uniform3fv(glU.light, light);
+    gl.uniform3fv(glU.bg, [242 / 255, 249 / 255, 217 / 255]);
+    gl.uniform1f(glU.F, F); gl.uniform1f(glU.W, W); gl.uniform1f(glU.H, H);
+    gl.uniform1f(glU.dpr, window.devicePixelRatio || 1); gl.uniform1f(glU.LIM, LIM);
+    gl.uniformMatrix3fv(glU.Rt, false, R.flat()); // column-major upload of R's rows = R transpose
+    gl.uniform1i(glU.tex, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
 
   /* ---------- camera ---------- */
   function setupCamera() {
@@ -244,9 +407,9 @@
     ctx.drawImage(scratch, t.x, t.y, t.cw, t.cw);
   }
 
-  function drawSphere() {
+  // screen centre and radius of the sphere's silhouette; traces its outline as the current path
+  function sphereOutline() {
     const toEye = sub(eye, C), d = len(toEye), c = mul(toEye, 1 / d);
-    // silhouette circle on the sphere
     const cc = add(C, mul(c, 1 / d)), rr = Math.sqrt(1 - 1 / (d * d));
     const e1 = norm(cross(c, Math.abs(c[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])), e2 = cross(c, e1);
     const ctr = project(C);
@@ -260,6 +423,12 @@
       k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]);
     }
     ctx.closePath();
+    return { x: ctr[0], y: ctr[1], r: rad };
+  }
+  function drawSphere() {
+    const c = norm(sub(eye, C));
+    sphereScreen = sphereOutline();
+    const ctr = [sphereScreen.x, sphereScreen.y], rad = sphereScreen.r;
     // light from upper left, toward the viewer
     const L = norm(add(add(mul(c, 1.2), mul(up, 0.9)), mul(rgt, -0.7)));
     const hl = project(add(C, L)) || ctr;
@@ -273,7 +442,6 @@
     ctx.strokeStyle = "rgba(70,70,76,0.6)";
     ctx.lineWidth = 1;
     ctx.stroke();
-    sphereScreen = { x: ctr[0], y: ctr[1], r: rad };
   }
   let sphereScreen = { x: 0, y: 0, r: 0 };
 
@@ -281,11 +449,27 @@
   function draw() {
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = COL.bg;
-    ctx.fillRect(0, 0, W, H);
     setupCamera();
     ctx.lineCap = ctx.lineJoin = "round";
     const lw = Math.max(1.6, Math.min(3.2, W / 260));
+    const earth = current === EARTH;
+    glCanvas.hidden = !earth;
+    if (earth) {
+      ctx.clearRect(0, 0, W, H);
+      const toEyeC = norm(sub(eye, C));
+      const light = norm(add(add(mul(toEyeC, 1.2), mul(up, 0.9)), mul(rgt, -0.7)));
+      sphereScreen = sphereOutline();
+      if (!earthReady) return;
+      drawEarth(light);
+      const pole = { p: N, r: 1.68 * lw, rgb: POLE_RGB };
+      pole.q = project(N);
+      pole.z = dot(sub(N, eye), fwd);
+      const t = traceBall(pole, light, toEyeC);
+      blit(t, t.vis);
+      return;
+    }
+    ctx.fillStyle = COL.bg;
+    ctx.fillRect(0, 0, W, H);
 
     const V = poly.verts.map((v) => matVec(R, v));
     const arcs = [], planes = [], rays = [];
@@ -351,6 +535,11 @@
     canvas.style.height = H + "px";
     F = Math.min((W / 2) / (narrow ? 4.2 : 6.2), (H / 2) / (narrow ? 4.2 : 3.6)) * 11; // fits roughly ±6.2 × ±3.6 units (±4.2 square on phones) at distance 11
     draw();
+  }
+  // the WordPress embed opens on the Earth
+  if (!standalone && buttons.length > EARTH && initEarth()) {
+    current = EARTH;
+    buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === EARTH));
   }
   new ResizeObserver(resize).observe(host);
   resize();
