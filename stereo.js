@@ -122,7 +122,7 @@
   let spinning = true;
   let earthPt = null; // Earth mode: the ray's point on the globe, in globe coordinates
   const handles = { S: null, P: null }; // their screen positions when visible
-  let W = 0, H = 0, F = 1, eye, fwd, rgt, up;
+  let W = 0, H = 0, F = 1, CY = 0, eye, fwd, rgt, up; // CY: screen y of the view centre
 
   /* ---------- buttons ---------- */
   // simple line drawing of a polyhedron for its button (back edges faint)
@@ -191,10 +191,13 @@
     buttons.push(b);
   }
 
-  // equal rows: the fewest columns (3–5) that divide the visible buttons evenly
+  // button grid layout
   function layoutBar() {
     const n = buttons.filter((b) => !b.hidden).length;
-    const cols = [3, 4, 5].find((c) => n % c === 0) || (n < 3 ? n : 3);
+    // WordPress: one row when the canvas is wide enough for it (~52px per button + margins);
+    // otherwise (and standalone) the fewest columns (3–5) that divide the buttons evenly
+    const oneRow = !standalone && W >= n * 52 + 60;
+    const cols = oneRow ? n : [3, 4, 5].find((c) => n % c === 0) || (n < 3 ? n : 3);
     bar.style.setProperty("--cols", cols);
   }
   layoutBar();
@@ -206,7 +209,7 @@ in vec2 pos; void main(){ gl_Position = vec4(pos, 0.0, 1.0); }`;
   const FS = `#version 300 es
 precision highp float;
 uniform vec3 eye, fwd, rgt, up, light, bg;
-uniform float F, W, H, dpr, LIM;
+uniform float F, W, H, CY, dpr, LIM;
 uniform mat3 Rt;
 uniform sampler2D tex;
 out vec4 outc;
@@ -222,7 +225,7 @@ vec3 texel(vec3 n) {
   return textureGrad(tex, vec2(u1, v), dx, dy).rgb;
 }
 void main() {
-  vec2 p = gl_FragCoord.xy / dpr - vec2(W, H) * 0.5;
+  vec2 p = gl_FragCoord.xy / dpr - vec2(W * 0.5, H - CY);
   vec3 d = normalize(fwd * F + rgt * p.x + up * p.y);
   // sphere
   vec3 oc = eye - C;
@@ -263,7 +266,7 @@ void main() {
     const loc = gl.getAttribLocation(glProg, "pos");
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    for (const k of ["eye", "fwd", "rgt", "up", "light", "bg", "F", "W", "H", "dpr", "LIM", "Rt", "tex"]) glU[k] = gl.getUniformLocation(glProg, k);
+    for (const k of ["eye", "fwd", "rgt", "up", "light", "bg", "F", "W", "H", "CY", "dpr", "LIM", "Rt", "tex"]) glU[k] = gl.getUniformLocation(glProg, k);
     const img = new Image();
     img.onload = () => {
       gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -295,7 +298,7 @@ void main() {
     gl.uniform3fv(glU.eye, eye); gl.uniform3fv(glU.fwd, fwd); gl.uniform3fv(glU.rgt, rgt); gl.uniform3fv(glU.up, up);
     gl.uniform3fv(glU.light, light);
     gl.uniform3fv(glU.bg, [242 / 255, 249 / 255, 217 / 255]);
-    gl.uniform1f(glU.F, F); gl.uniform1f(glU.W, W); gl.uniform1f(glU.H, H);
+    gl.uniform1f(glU.F, F); gl.uniform1f(glU.W, W); gl.uniform1f(glU.H, H); gl.uniform1f(glU.CY, CY);
     gl.uniform1f(glU.dpr, window.devicePixelRatio || 1); gl.uniform1f(glU.LIM, LIM);
     gl.uniformMatrix3fv(glU.Rt, false, R.flat()); // column-major upload of R's rows = R transpose
     gl.uniform1i(glU.tex, 0);
@@ -304,6 +307,12 @@ void main() {
 
   /* ---------- camera ---------- */
   function setupCamera() {
+    setupCameraAxes();
+    // WordPress: put the sphere in the middle of the part of the canvas above the floating buttons
+    CY = H / 2;
+    if (!standalone) CY += (H - bar.offsetHeight - 20) / 2 - project(C)[1];
+  }
+  function setupCameraAxes() {
     const cp = Math.cos(cam.pitch);
     eye = add(cam.target, mul([cp * Math.cos(cam.yaw), cp * Math.sin(cam.yaw), Math.sin(cam.pitch)], cam.dist));
     fwd = norm(sub(cam.target, eye));
@@ -313,7 +322,7 @@ void main() {
   function project(p) {
     const v = sub(p, eye), z = dot(v, fwd);
     if (z < 0.05) return null;
-    return [W / 2 + (F * dot(v, rgt)) / z, H / 2 - (F * dot(v, up)) / z];
+    return [W / 2 + (F * dot(v, rgt)) / z, CY - (F * dot(v, up)) / z];
   }
   // true if the sphere hides p from the eye
   function hidden(p) {
@@ -388,7 +397,7 @@ void main() {
         let nv = 0, nh = 0, rv = 0, gv = 0, bv = 0, rh = 0, gh = 0, bh = 0;
         for (let a = 0; a < 3; a++)
           for (let c = 0; c < 3; c++) {
-            const sx = (x0 + i + (a + 0.5) / 3) / dpr - W / 2, sy = H / 2 - (y0 + j + (c + 0.5) / 3) / dpr;
+            const sx = (x0 + i + (a + 0.5) / 3) / dpr - W / 2, sy = CY - (y0 + j + (c + 0.5) / 3) / dpr;
             const dx = fwd[0] * F + rgt[0] * sx + up[0] * sy;
             const dy = fwd[1] * F + rgt[1] * sx + up[1] * sy;
             const dz = fwd[2] * F + rgt[2] * sx + up[2] * sy;
@@ -572,6 +581,7 @@ void main() {
     const dpr = window.devicePixelRatio || 1;
     if (w === W && h === H && dpr === DPR) return;
     W = w; H = h; DPR = dpr;
+    layoutBar();
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
     canvas.style.height = H + "px";
@@ -606,7 +616,7 @@ void main() {
   /* ---------- interaction: the view is fixed. Dragging rotates the polyhedron / globe;
      in Earth mode the ray's two points can be dragged on the globe and on the plane. ---------- */
   let dragId = null, lastPt = null, dragWhat = null;
-  const screenRay = (x, y) => norm(add(add(mul(fwd, F), mul(rgt, x - W / 2)), mul(up, H / 2 - y)));
+  const screenRay = (x, y) => norm(add(add(mul(fwd, F), mul(rgt, x - W / 2)), mul(up, CY - y)));
   function handleAt(x, y) {
     if (current !== EARTH) return null;
     const near = (q) => q && Math.hypot(q[0] - x, q[1] - y) < 14;
