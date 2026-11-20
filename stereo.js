@@ -149,7 +149,8 @@
     return `<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
       `<path d="${back}" stroke-width="1" opacity=".3"/><path d="${front}" stroke-width="1.6"/></svg>`;
   }
-  const EARTH_ICON = `<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="17" cy="17" r="14.5"/><ellipse cx="17" cy="17" rx="6.5" ry="14.5"/><path d="M2.5 17h29M5 9.5h24M5 24.5h24" stroke-width="1.1"/></svg>`;
+  // coastlines seen from over the mid-Atlantic (Natural Earth 110m, orthographic)
+  const EARTH_ICON = `<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><circle cx="17" cy="17" r="14.5" stroke-width="1.6"/><path d="M29.9 23.6L30.4 22.4L30.9 21.0M21.0 7.2L22.0 8.1L20.8 7.4M12.8 5.0L11.7 5.8L10.5 6.6L10.6 8.0L11.7 7.3L12.5 6.3L13.5 7.4L13.9 8.7L12.5 8.9L11.2 9.4L12.5 9.9L11.2 10.1L10.0 10.9L9.1 11.9L8.0 12.6L7.7 14.0L7.5 12.6L6.2 12.2L5.3 13.2L5.0 14.6L6.4 14.5L5.8 15.7L6.4 16.9L7.2 18.0L8.5 17.5L9.7 18.4L10.9 18.9L12.1 19.7L13.1 20.9L14.5 21.8L16.1 22.4L17.0 23.6L16.0 24.6L15.6 26.1L14.4 26.6L13.6 27.8L12.4 28.2L11.8 29.4L10.4 29.1L9.8 27.9L9.5 26.6L9.1 25.1L8.0 23.9L7.3 22.7L6.6 21.6L6.7 20.2L7.2 18.9L6.3 18.0L5.8 16.7L5.1 15.6L4.3 14.5L4.3 13.1L4.5 11.7L4.9 10.4L4.4 11.7L4.8 10.3L5.3 9.1L6.1 8.0L7.1 7.0L8.0 6.0L9.0 5.2L10.1 4.4M13.7 4.6L14.3 5.9L13.0 6.1L13.4 4.6M21.8 3.9L20.4 3.5L21.8 3.9M27.8 8.2L27.0 7.1L27.8 8.2M30.0 10.7L30.6 11.9L30.9 13.3L30.9 14.6L30.3 13.4L29.4 12.3L30.0 13.6L30.8 14.8L31.3 16.2L31.2 17.6L31.0 18.9L30.8 20.2L30.6 21.6L30.0 22.8L29.5 24.0L28.7 25.2L27.9 26.2L26.8 27.0L27.0 25.7L27.1 24.4L27.5 23.1L27.7 21.7L27.0 20.5L27.0 19.2L25.6 19.1L24.4 19.6L23.1 19.7L22.1 18.8L21.3 17.7L21.4 16.4L21.5 15.0L22.3 13.9L22.7 12.5L23.8 11.8L25.1 11.2L26.1 12.0L27.3 11.6L28.6 11.2L28.0 10.0L26.8 9.6L27.5 8.5L26.5 7.7L26.4 9.0L26.8 10.3L25.6 9.7L24.2 9.7L23.4 10.8L22.8 12.0L21.9 11.0L22.8 10.1L22.1 8.9L22.8 7.8L23.5 6.6L22.5 5.8L23.2 6.9L21.7 6.8L21.2 5.3L22.4 4.7L21.4 3.6L20.2 3.1L18.9 2.7M16.0 3.8L14.7 4.3L16.0 3.7M17.2 3.8L18.1 4.9L17.2 5.9L16.1 6.8L15.6 5.5L15.2 4.3L16.5 3.9" stroke-width="1"/></svg>`;
   // the WordPress embed shows only the five Platonic solids
   const wpHidden = (i) => !standalone && i >= 5;
   const select = (i) => {
@@ -181,7 +182,8 @@
     b.setAttribute("aria-label", "Earth");
     b.setAttribute("aria-pressed", false);
     b.onclick = () => select(EARTH);
-    bar.append(b);
+    // standalone: centre cell of the 3×3 grid; WordPress: last
+    if (standalone) bar.insertBefore(b, buttons[4]); else bar.append(b);
     buttons.push(b);
   }
 
@@ -324,13 +326,14 @@ void main() {
   };
 
   /* ---------- strokes: polylines split into hidden / visible runs ---------- */
-  function runs(pts) {
+  // runs of visible (h=false) / hidden (h=true) samples; with inside=true, samples inside the sphere get h="in"
+  function runs(pts, inside) {
     const out = [];
     let cur = null;
     for (const p of pts) {
       const q = p && project(p);
       if (!q) { cur = null; continue; }
-      const h = hidden(p);
+      const h = inside && dot(sub(p, C), sub(p, C)) < 1 - 1e-9 ? "in" : hidden(p);
       if (!cur || cur.h !== h) {
         const prev = cur && cur.pts[cur.pts.length - 1];
         cur = { h, pts: prev ? [prev] : [] };
@@ -493,7 +496,7 @@ void main() {
       if (Math.hypot(p[0], p[1]) > LIM || 2 - s[2] < 1e-3) continue;
       const pts = [];
       for (let k = 0; k <= 60; k++) pts.push(add(N, mul(sub(p, N), k / 60)));
-      const rs = runs(pts);
+      const rs = runs(pts, true);
       if (rs.length) rays.push(rs);
     }
     const many = V.length > 24, rayW = lw * (many ? 0.45 : 0.6);
@@ -519,6 +522,11 @@ void main() {
 
     drawSphere();
 
+    // rays inside the sphere, seen through the glass
+    ctx.globalAlpha = 0.4;
+    for (const rs of rays) strokeRuns(rs, "in", COL.ray, rayW);
+    ctx.globalAlpha = 1;
+
     // pass 2: visible
     strokeRuns(planes, false, COL.curve, lw);
     strokeRuns(arcs, false, COL.curve, lw);
@@ -529,25 +537,42 @@ void main() {
   }
 
   /* ---------- sizing ---------- */
+  // Canvas size follows the host's actual width and the current pixel ratio. Shape changes
+  // smoothly with width (no breakpoint jump), so a scrollbar appearing can't make it flip back and forth.
+  let DPR = 0;
   function resize() {
-    const w = host.clientWidth || 600;
-    const narrow = w < 600;
-    const h = Math.round(narrow ? Math.min(w * 0.95, 520) : Math.max(300, Math.min(w * 0.6, 640)));
-    if (w === W && h === H) return;
-    W = w; H = h;
+    const w = Math.max(200, Math.round(host.getBoundingClientRect().width) || 600);
+    const k = Math.min(1, Math.max(0, (w - 400) / 300)); // 0 on phones … 1 on wide screens
+    const h = Math.round(Math.min(640, Math.max(300, w * (0.95 - 0.35 * k))));
     const dpr = window.devicePixelRatio || 1;
+    if (w === W && h === H && dpr === DPR) return;
+    W = w; H = h; DPR = dpr;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
     canvas.style.height = H + "px";
-    F = Math.min((W / 2) / (narrow ? 4.2 : 6.2), (H / 2) / (narrow ? 4.2 : 3.6)) * 11; // fits roughly ±6.2 × ±3.6 units (±4.2 square on phones) at distance 11
+    // fit about ±(4.2…6.2) × ±(4.2…3.6) scene units at distance 11
+    F = Math.min(W / 2 / (4.2 + 2 * k), H / 2 / (4.2 - 0.6 * k)) * 11;
     draw();
   }
+  let resizeQueued = false;
+  const queueResize = () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => { resizeQueued = false; resize(); });
+  };
+  // pixel-ratio changes (browser zoom, moving to another monitor) don't resize the host
+  (function watchDpr() {
+    const mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    const on = () => { mq.removeEventListener("change", on); queueResize(); watchDpr(); };
+    mq.addEventListener("change", on);
+  })();
+  window.addEventListener("resize", queueResize);
   // the WordPress embed opens on the Earth
   if (!standalone && buttons.length > EARTH && initEarth()) {
     current = EARTH;
     buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === EARTH));
   }
-  new ResizeObserver(resize).observe(host);
+  new ResizeObserver(queueResize).observe(host);
   resize();
 
   /* ---------- interaction: the view is fixed; dragging only rotates the polyhedron ---------- */
