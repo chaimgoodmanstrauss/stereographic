@@ -24,6 +24,7 @@
 #cgs-stereo canvas.drag{cursor:grabbing}
 #cgs-stereo .bar{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:8px 12px 12px}
 #cgs-stereo button{font:inherit;font-size:13px;padding:5px 11px;border-radius:999px;border:1.5px solid ${COL.curve};background:transparent;color:${COL.curve};cursor:pointer;margin:0;line-height:1.3;text-transform:none;letter-spacing:0;box-shadow:none}
+#cgs-stereo button[hidden]{display:none}
 #cgs-stereo button:hover{background:rgba(59,27,94,.08)}
 #cgs-stereo button[aria-pressed=true]{background:${COL.curve};color:${COL.bg}}
 #cgs-stereo button:focus-visible{outline:2px solid ${COL.ray};outline-offset:2px}`;
@@ -120,6 +121,8 @@
       buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === i));
       draw();
     };
+    // embedded (WordPress block): the last two polyhedra are only on the standalone page
+    if (!host.hasAttribute("data-standalone") && i >= POLYS.length - 2) b.hidden = true;
     bar.appendChild(b);
     return b;
   });
