@@ -3,7 +3,7 @@
   "cat": "Geometry",
   "icon": "rings",
   "img": "icons/stereographic.jpg",
-  "desc": "A polyhedron on a sphere, projected stereographically from the north pole onto the plane. Drag to rotate.",
+  "desc": "Enjoy some stereographic projections.",
   "path": "stereographic/",
   "live": true
 }
