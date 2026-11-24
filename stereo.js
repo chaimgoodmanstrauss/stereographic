@@ -3,7 +3,8 @@
    A unit sphere rests on the plane z=0 (south pole at the origin); the north pole N=(0,0,2)
    is the centre of projection. A polyhedron is projected radially onto the sphere (edges become
    great-circle arcs) and then stereographically onto the plane (arcs become circular arcs).
-   The sphere, plane and viewpoint are fixed; dragging anywhere rotates the polyhedron. */
+   The sphere, plane and viewpoint are fixed; dragging the sphere rotates the polyhedron;
+   dragging the plane rotates it so the grabbed point of the projected image stays under the pointer. */
 (function () {
   "use strict";
   const BASE = (document.currentScript && document.currentScript.src) || location.href;
@@ -615,12 +616,28 @@ void main() {
 
   /* ---------- interaction: the view is fixed. Dragging rotates the polyhedron / globe;
      in Earth mode the ray's two points can be dragged on the globe and on the plane. ---------- */
-  let dragId = null, lastPt = null, dragWhat = null;
+  let dragId = null, lastPt = null, dragWhat = null, lastPlane = null;
   const screenRay = (x, y) => norm(add(add(mul(fwd, F), mul(rgt, x - W / 2)), mul(up, CY - y)));
   function handleAt(x, y) {
     if (current !== EARTH) return null;
     const near = (q) => q && Math.hypot(q[0] - x, q[1] - y) < 14;
     return near(handles.S) ? "S" : near(handles.P) ? "P" : null;
+  }
+  // point of the plane z=0 under the pointer (within the drawn region), or null
+  function planeAt(x, y) {
+    const d = screenRay(x, y);
+    if (d[2] > -1e-4) return null;
+    const P = add(eye, mul(d, -eye[2] / d[2]));
+    return Math.hypot(P[0], P[1]) <= LIM ? P : null;
+  }
+  // inverse stereographic projection: plane point -> unit vector from the sphere's center
+  function invStereo(P) {
+    const s = 4 / (P[0] * P[0] + P[1] * P[1] + 4);
+    return [s * P[0], s * P[1], 1 - 2 * s];
+  }
+  function onSphere(x, y) {
+    const d = screenRay(x, y), oc = sub(eye, C), b = dot(oc, d);
+    return b * b - dot(oc, oc) + 1 >= 0;
   }
   function dragPoint(x, y) {
     const d = screenRay(x, y);
@@ -634,8 +651,7 @@ void main() {
       let P = add(eye, mul(d, -eye[2] / d[2]));
       const r = Math.hypot(P[0], P[1]), cap = LIM * 0.9;
       if (r > cap) P = mul(P, cap / r);
-      const s = 4 / (P[0] * P[0] + P[1] * P[1] + 4); // inverse stereographic projection
-      n = [s * P[0], s * P[1], 1 - 2 * s];
+      n = invStereo(P);
     }
     earthPt = matTVec(R, n);
     draw();
@@ -645,7 +661,13 @@ void main() {
     spinning = false;
     dragId = e.pointerId;
     lastPt = [e.offsetX, e.offsetY];
-    dragWhat = handleAt(e.offsetX, e.offsetY) || "rotate";
+    dragWhat = handleAt(e.offsetX, e.offsetY);
+    if (!dragWhat) {
+      // grabbing the plane (not the sphere): keep the grabbed point of the projected image under the pointer
+      const P = !onSphere(e.offsetX, e.offsetY) && planeAt(e.offsetX, e.offsetY);
+      dragWhat = P ? "plane" : "rotate";
+      if (P) lastPlane = invStereo(P);
+    }
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add("drag");
   });
@@ -655,6 +677,18 @@ void main() {
       return;
     }
     if (e.pointerId !== dragId) return;
+    if (dragWhat === "plane") {
+      // rotate the sphere so the grabbed sphere point moves to the preimage of the pointer's plane point;
+      // its stereographic image then stays exactly under the pointer
+      const P = planeAt(e.offsetX, e.offsetY);
+      if (!P) return;
+      const a = lastPlane, b = invStereo(P), k = cross(a, b), sn = len(k);
+      lastPlane = b;
+      if (sn < 1e-12) return;
+      R = orthonormalize(matMul(axisAngle(k, Math.atan2(sn, dot(a, b))), R));
+      draw();
+      return;
+    }
     if (dragWhat !== "rotate") return dragPoint(e.offsetX, e.offsetY);
     const dx = e.offsetX - lastPt[0], dy = e.offsetY - lastPt[1];
     lastPt = [e.offsetX, e.offsetY];
