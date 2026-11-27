@@ -617,6 +617,28 @@ void main() {
   /* ---------- interaction: the view is fixed. Dragging rotates the polyhedron / globe;
      in Earth mode the ray's two points can be dragged on the globe and on the plane. ---------- */
   let dragId = null, lastPt = null, dragWhat = null, lastPlane = null;
+  /* inertia: recent drag steps as sphere rotations (world-frame rotation vectors, axis * angle).
+     Plane drags are measured the same way -- as the rotation of the sphere they cause -- so the coast
+     continues that rotation, not a flat slide of the plane. */
+  let samples = [], omega = null, coastT = 0;
+  const FRICTION = 2.2; // 1/s: angular speed decays like exp(-FRICTION t)
+  function rotate(k, t) {
+    R = orthonormalize(matMul(axisAngle(k, t), R));
+    const now = performance.now(), u = norm(k);
+    samples.push({ t: now, v: mul(u, t) });
+    while (samples.length && now - samples[0].t > 120) samples.shift();
+  }
+  function coast(t) {
+    if (!omega) return;
+    const dt = Math.min(0.05, (t - coastT) / 1000);
+    coastT = t;
+    const w = len(omega);
+    if (w < 0.02) { omega = null; return; }
+    R = orthonormalize(matMul(axisAngle(omega, w * dt), R));
+    omega = mul(omega, Math.exp(-FRICTION * dt));
+    draw();
+    requestAnimationFrame(coast);
+  }
   const screenRay = (x, y) => norm(add(add(mul(fwd, F), mul(rgt, x - W / 2)), mul(up, CY - y)));
   function handleAt(x, y) {
     if (current !== EARTH) return null;
@@ -659,6 +681,8 @@ void main() {
   canvas.addEventListener("pointerdown", (e) => {
     if (dragId !== null) return;
     spinning = false;
+    omega = null;
+    samples = [];
     dragId = e.pointerId;
     lastPt = [e.offsetX, e.offsetY];
     dragWhat = handleAt(e.offsetX, e.offsetY);
@@ -685,7 +709,7 @@ void main() {
       const a = lastPlane, b = invStereo(P), k = cross(a, b), sn = len(k);
       lastPlane = b;
       if (sn < 1e-12) return;
-      R = orthonormalize(matMul(axisAngle(k, Math.atan2(sn, dot(a, b))), R));
+      rotate(k, Math.atan2(sn, dot(a, b)));
       draw();
       return;
     }
@@ -695,13 +719,29 @@ void main() {
     const drag = add(mul(rgt, dx), mul(up, -dy)), m = len(drag);
     if (m === 0) return;
     const toEye = norm(sub(eye, C));
-    R = orthonormalize(matMul(axisAngle(cross(toEye, drag), m / sphereScreen.r), R));
+    rotate(cross(toEye, drag), m / sphereScreen.r);
     draw();
   });
   const end = (e) => {
     if (e.pointerId !== dragId) return;
     dragId = null;
     canvas.classList.remove("drag");
+    // release: coast at the drag's recent angular velocity, unless the pointer had come to rest
+    const now = performance.now();
+    if ((dragWhat === "plane" || dragWhat === "rotate") && e.type === "pointerup" && samples.length > 1 &&
+        now - samples[samples.length - 1].t < 60) {
+      let v = [0, 0, 0];
+      for (let i = 1; i < samples.length; i++) v = add(v, samples[i].v);
+      const span = (samples[samples.length - 1].t - samples[0].t) / 1000;
+      if (span > 0.008) {
+        omega = mul(v, 1 / span);
+        const w = len(omega), cap = 12; // rad/s
+        if (w > cap) omega = mul(omega, cap / w);
+        coastT = now;
+        requestAnimationFrame(coast);
+      }
+    }
+    samples = [];
   };
   canvas.addEventListener("pointerup", end);
   canvas.addEventListener("pointercancel", end);
