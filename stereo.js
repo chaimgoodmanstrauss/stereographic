@@ -18,6 +18,13 @@
     ray: "#2a8c8f",
   };
 
+  // eyedropper: icon and cursor (white halo, hot spot at the tip)
+  const PICK_PATH = `<path d="M2 22l1-1h3l9-9M3 21v-3l9-9M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4z"/>`;
+  const HAND_PATH = `<path d="M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>`;
+  const PICK_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">` +
+    `<g stroke="#fff" stroke-width="4">${PICK_PATH}</g><g stroke="#000" stroke-width="1.8">${PICK_PATH}</g></svg>`)}") 2 26, crosshair`;
+
   /* ---------- styles (scoped) ---------- */
   const style = document.createElement("style");
   style.textContent = `
@@ -28,9 +35,15 @@
 #cgs-stereo canvas.drag{cursor:grabbing}
 #cgs-stereo[data-standalone]{position:fixed;inset:0;border-radius:0}
 #cgs-stereo .bar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:grid;grid-template-columns:repeat(var(--cols,3),auto);gap:6px;padding:6px;border-radius:14px;background:rgba(242,249,217,.78);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);box-shadow:0 1px 6px rgba(59,27,94,.18)}
-#cgs-stereo button svg{display:block;width:34px;height:34px}
+#cgs-stereo .pal{position:absolute;z-index:1;display:flex;gap:6px;padding:6px;border-radius:14px;background:${COL.bg};box-shadow:0 1px 8px rgba(59,27,94,.4)}
+#cgs-stereo .pal[hidden]{display:none}
+#cgs-stereo button svg,#cgs-stereo button img{display:block;width:34px;height:34px;max-width:none;margin:0;border:0;border-radius:0;box-shadow:none}
 #cgs-stereo button{font:inherit;font-size:13px;padding:4px 6px;border-radius:10px;border:1.5px solid ${COL.curve};background:rgba(242,249,217,.6);color:${COL.curve};cursor:pointer;margin:0;line-height:1.3;text-transform:none;letter-spacing:0;box-shadow:none}
 #cgs-stereo button[hidden],#cgs-stereo canvas[hidden]{display:none}
+#cgs-stereo .pick{position:absolute;top:calc(12px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));background:rgba(242,249,217,.85)}
+#cgs-stereo .hex{position:absolute;z-index:2;pointer-events:none;padding:5px 9px;border:1px solid #d1d5db;border-radius:5px;background:rgba(255,255,255,.96);color:#6b7280;font-size:14.5px;line-height:1.35;box-shadow:0 1px 4px rgba(0,0,0,.12);opacity:0;transition:opacity .5s}
+#cgs-stereo .hex.on{opacity:1;transition:opacity .12s}
+#cgs-stereo canvas.picking{cursor:${PICK_CURSOR}}
 #cgs-stereo button:hover{background:#e6eecb}
 #cgs-stereo button[aria-pressed=true]{background:${COL.curve};color:${COL.bg}}
 #cgs-stereo button:focus-visible{outline:2px solid ${COL.ray};outline-offset:2px}`;
@@ -161,8 +174,13 @@
   const select = (i) => {
     current = i;
     if (i < POLYS.length) poly = build(POLYS[i][1]);
-    else if (!initEarth()) return;
-    buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === i));
+    else {
+      if (!initEarth()) return;
+      setPaletteChoice(i);
+    }
+    buttons.forEach((x, j) => x.setAttribute("aria-pressed", j === Math.min(i, EARTH)));
+    pickBtn.hidden = i !== COLORS;
+    if (i !== COLORS) setPicking(false);
     draw();
   };
   const buttons = POLYS.map(([name, gen], i) => {
@@ -177,20 +195,151 @@
     bar.appendChild(b);
     return b;
   });
-  // Earth: on its own row (the default in the WordPress embed)
-  const EARTH = POLYS.length;
-  if (window.WebGL2RenderingContext) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.innerHTML = EARTH_ICON;
-    b.title = "Earth";
-    b.setAttribute("aria-label", "Earth");
-    b.setAttribute("aria-pressed", false);
-    b.onclick = () => select(EARTH);
-    // standalone: centre cell of the 3×3 grid; WordPress: last
-    if (standalone) bar.insertBefore(b, buttons[4]); else bar.append(b);
-    buttons.push(b);
+  // Globes: one button in the bar that opens into a palette (Earth, the default, and the colour sphere).
+  // The button shows, and selects, the palette's current choice.
+  const EARTH = POLYS.length, COLORS = EARTH + 1;
+  /* Colour sphere: the surface of the RGB cube wrapped on the sphere, black and white at opposite poles.
+     The mean of R, G, B goes evenly from 0 to 1 between the poles, so there are three bands:
+     black to R, G, B (a third of the way), on to C, M, Y (two thirds), on to white.
+     FADE: "radial" = evenly by angle from the pole; "height" = evenly by height along the axis. */
+  const FADE = "radial";
+  function colorAt(n) {
+    const a = norm([1, 1, 1]), h = Math.max(-1, Math.min(1, dot(n, a)));
+    const g = FADE === "radial" ? 1 - Math.acos(h) / Math.PI : (1 + h) / 2;
+    const q = sub(n, mul(a, h));
+    const k = Math.min((1 - g) / Math.max(...q, 1e-6), g / Math.max(-Math.min(...q), 1e-6));
+    return q.map((c) => Math.max(0, Math.min(1, g + k * c)));
   }
+  // the colour sphere seen side-on, white pole up and black pole down
+  function colorIcon() {
+    const n = 102, ss = 3, cv = document.createElement("canvas"), c = cv.getContext("2d");
+    cv.width = cv.height = n;
+    const img = c.createImageData(n, n), r = (14.5 / 34) * n;
+    const pole = norm([1, 1, 1]), view = norm([1, 1, -2]), right = cross(pole, view);
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const sum = [0, 0, 0];
+        let hit = 0;
+        for (let a = 0; a < ss * ss; a++) {
+          const x = (i + ((a % ss) + 0.5) / ss - n / 2) / r, y = (n / 2 - j - (Math.floor(a / ss) + 0.5) / ss) / r;
+          if (x * x + y * y > 1) continue;
+          const v = add(add(mul(right, x), mul(pole, y)), mul(view, Math.sqrt(1 - x * x - y * y)));
+          hit++;
+          colorAt(v).forEach((t, k) => { sum[k] += 255 * t; });
+        }
+        if (hit) img.data.set([...sum.map((t) => t / hit), (255 * hit) / (ss * ss)], 4 * (j * n + i));
+      }
+    c.putImageData(img, 0, 0);
+    c.beginPath();
+    c.arc(n / 2, n / 2, r, 0, 2 * Math.PI);
+    c.strokeStyle = "#8a8a90";
+    c.lineWidth = 3;
+    c.stroke();
+    return `<img alt="" src="${cv.toDataURL()}">`;
+  }
+  const globes = []; // palette entries: { id, name, icon, b }
+  const pal = document.createElement("div");
+  let palBtn = null, palChoice = EARTH;
+  pal.className = "pal";
+  pal.hidden = true;
+  function setPaletteChoice(id) {
+    palChoice = id;
+    for (const g of globes) {
+      g.b.setAttribute("aria-pressed", g.id === id);
+      if (g.id !== id) continue;
+      palBtn.innerHTML = g.icon;
+      palBtn.title = g.name;
+      palBtn.setAttribute("aria-label", g.name);
+    }
+  }
+  function closePalette() {
+    if (!palBtn || pal.hidden) return;
+    pal.hidden = true;
+    palBtn.setAttribute("aria-expanded", false);
+  }
+  // open in place of the button, kept inside the canvas
+  function openPalette() {
+    pal.hidden = false;
+    palBtn.setAttribute("aria-expanded", true);
+    const h = host.getBoundingClientRect(), r = palBtn.getBoundingClientRect();
+    const x = r.left - h.left + (r.width - pal.offsetWidth) / 2, y = r.top - h.top + (r.height - pal.offsetHeight) / 2;
+    pal.style.left = Math.max(4, Math.min(h.width - pal.offsetWidth - 4, x)) + "px";
+    pal.style.top = Math.max(4, Math.min(h.height - pal.offsetHeight - 4, y)) + "px";
+  }
+  if (window.WebGL2RenderingContext) {
+    palBtn = document.createElement("button");
+    palBtn.type = "button";
+    palBtn.setAttribute("aria-pressed", false);
+    palBtn.setAttribute("aria-haspopup", true);
+    palBtn.setAttribute("aria-expanded", false);
+    palBtn.onclick = () => { select(palChoice); openPalette(); };
+    // standalone: centre cell of the 3×3 grid; WordPress: last
+    if (standalone) bar.insertBefore(palBtn, buttons[4]); else bar.append(palBtn);
+    buttons.push(palBtn);
+    for (const [id, name, icon] of [[EARTH, "Earth", EARTH_ICON], [COLORS, "Colors", colorIcon()]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.innerHTML = icon;
+      b.title = name;
+      b.setAttribute("aria-label", name);
+      b.onclick = () => { select(id); closePalette(); };
+      pal.append(b);
+      globes.push({ id, name, icon, b });
+    }
+    host.append(pal);
+    setPaletteChoice(EARTH);
+    document.addEventListener("pointerdown", (e) => { if (!pal.contains(e.target)) closePalette(); }, true);
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePalette(); });
+  }
+
+  // Eyedropper (colour sphere only): while it is the tool, a click copies the colour under the pointer.
+  // The button shows the other tool, the one it switches to: eyedropper or hand.
+  let picking = false, hexAt = null; // hexAt: where (clientX, clientY) the colour in the pop-up was picked
+  const pickBtn = document.createElement("button");
+  pickBtn.type = "button";
+  pickBtn.className = "pick";
+  pickBtn.hidden = true;
+  const hexTip = document.createElement("div");
+  hexTip.className = "hex";
+  function fadeHex() {
+    hexAt = null;
+    hexTip.classList.remove("on");
+  }
+  function setPicking(on) {
+    picking = on;
+    const name = on ? "Hand" : "Eyedropper";
+    pickBtn.innerHTML = `<svg viewBox="-3 -3 30 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${on ? HAND_PATH : PICK_PATH}</svg>`;
+    pickBtn.title = name;
+    pickBtn.setAttribute("aria-label", name);
+    canvas.classList.toggle("picking", on);
+    canvas.style.cursor = "";
+    fadeHex();
+  }
+  setPicking(false);
+  pickBtn.onclick = () => setPicking(!picking);
+  host.append(pickBtn, hexTip);
+  function copyColorAt(e) {
+    if (gl.isContextLost()) return; // nothing to read
+    const x = e.offsetX, y = e.offsetY, at = [e.clientX, e.clientY];
+    draw(); // the WebGL picture can only be read back right after it is drawn
+    const px = new Uint8Array(4), k = glCanvas.width / W;
+    gl.readPixels(Math.floor(x * k), glCanvas.height - 1 - Math.floor(y * k), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const rgb = [...px.slice(0, 3)], text = `rgb(${rgb.join(", ")})`;
+    if (!navigator.clipboard) return console.error("Could not copy (the clipboard needs https)", text);
+    navigator.clipboard.writeText(text).then(() => {
+      if (!picking) return;
+      hexTip.textContent = "#" + rgb.map((c) => c.toString(16).padStart(2, "0")).join("").toUpperCase();
+      // up and to the left of the point, clear of the cursor, and kept inside the canvas
+      hexTip.style.left = Math.max(4, x - hexTip.offsetWidth - 8) + "px";
+      hexTip.style.top = Math.max(4, y - hexTip.offsetHeight - 8) + "px";
+      hexTip.classList.add("on");
+      hexAt = at;
+    }).catch((err) => console.error("Could not copy", text, err));
+  }
+  // moving the mouse fades the pop-up (a couple of pixels of jitter from the click itself doesn't count)
+  document.addEventListener("pointermove", (e) => {
+    if (hexAt && Math.hypot(e.clientX - hexAt[0], e.clientY - hexAt[1]) > 2) fadeHex();
+  });
 
   // button grid layout
   function layoutBar() {
@@ -209,14 +358,22 @@
 in vec2 pos; void main(){ gl_Position = vec4(pos, 0.0, 1.0); }`;
   const FS = `#version 300 es
 precision highp float;
-uniform vec3 eye, fwd, rgt, up, light, bg;
-uniform float F, W, H, CY, dpr, LIM;
+uniform vec3 eye, fwd, rgt, up, light;
+uniform float F, W, H, CY, dpr;
 uniform mat3 Rt;
 uniform sampler2D tex;
+uniform bool colors;
 out vec4 outc;
 const vec3 C = vec3(0.0, 0.0, 1.0);
 vec3 texel(vec3 n) {
   n = Rt * n;
+  if (colors) { // same as colorAt() in the script
+    float h = dot(n, vec3(0.57735027));
+    float g = ${FADE === "radial" ? "1.0 - acos(clamp(h, -1.0, 1.0)) / 3.1415927" : "clamp(0.5 + 0.5 * h, 0.0, 1.0)"};
+    vec3 q = n - h * vec3(0.57735027);
+    float hi = max(q.x, max(q.y, q.z)), lo = -min(q.x, min(q.y, q.z));
+    return clamp(g + q * min((1.0 - g) / max(hi, 1e-6), g / max(lo, 1e-6)), 0.0, 1.0);
+  }
   float u1 = atan(n.y, n.x) / 6.2831853 + 0.5, u2 = fract(u1 + 0.5);
   float v = 0.5 - asin(clamp(n.z, -1.0, 1.0)) / 3.1415927;
   vec2 dx = vec2(dFdx(u1), dFdx(v)), dy = vec2(dFdy(u1), dFdy(v));
@@ -236,15 +393,15 @@ void main() {
   float h = sqrt(max(dot(oc, oc) - b * b, 0.0)), pw = -b / (F * dpr);
   float cov = clamp((1.0 - h) / pw + 0.5, 0.0, 1.0);
   vec3 hv = normalize(light - d);
-  vec3 sc = texel(n) * (0.55 + 0.7 * max(dot(n, light), 0.0)) + 0.25 * pow(max(dot(n, hv), 0.0), 40.0);
+  vec3 sc = texel(n);
+  // the colour sphere has ambient light only: its colours are shown exactly
+  if (!colors) sc = sc * (0.55 + 0.7 * max(dot(n, light), 0.0)) + 0.25 * pow(max(dot(n, hv), 0.0), 40.0);
   // plane z = 0, pulled back to the sphere by inverse stereographic projection from N
   float tp = d.z < -1e-4 ? -eye.z / d.z : 1e6;
   vec2 P = (eye + tp * d).xy;
   float r2 = dot(P, P), s = 4.0 / (r2 + 4.0);
   vec3 pc = texel(vec3(s * P, 1.0 - 2.0 * s));
-  float fade = d.z < -1e-4 ? 1.0 - smoothstep(LIM * 6.0, LIM * 20.0, sqrt(r2)) : 0.0; // map runs out to the horizon
-  vec3 col = mix(bg, pc, 0.92 * fade);
-  outc = vec4(mix(col, sc, cov), 1.0);
+  outc = vec4(mix(pc, sc, cov), 1.0); // exact colours, out to the horizon (which is the image of N)
 }`;
   function initEarth() {
     if (gl) return true;
@@ -267,7 +424,7 @@ void main() {
     const loc = gl.getAttribLocation(glProg, "pos");
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    for (const k of ["eye", "fwd", "rgt", "up", "light", "bg", "F", "W", "H", "CY", "dpr", "LIM", "Rt", "tex"]) glU[k] = gl.getUniformLocation(glProg, k);
+    for (const k of ["eye", "fwd", "rgt", "up", "light", "F", "W", "H", "CY", "dpr", "Rt", "tex", "colors"]) glU[k] = gl.getUniformLocation(glProg, k);
     const img = new Image();
     img.onload = () => {
       gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
@@ -283,8 +440,9 @@ void main() {
     };
     // if the picture can't be used (e.g. embedded on another site without CORS), drop the Earth option
     img.onerror = () => {
-      buttons[EARTH].hidden = true;
-      layoutBar();
+      globes[0].b.hidden = true;
+      setPaletteChoice(COLORS);
+      closePalette();
       if (current === EARTH) select(4);
     };
     img.crossOrigin = "anonymous";
@@ -298,11 +456,11 @@ void main() {
     gl.viewport(0, 0, glCanvas.width, glCanvas.height);
     gl.uniform3fv(glU.eye, eye); gl.uniform3fv(glU.fwd, fwd); gl.uniform3fv(glU.rgt, rgt); gl.uniform3fv(glU.up, up);
     gl.uniform3fv(glU.light, light);
-    gl.uniform3fv(glU.bg, [242 / 255, 249 / 255, 217 / 255]);
     gl.uniform1f(glU.F, F); gl.uniform1f(glU.W, W); gl.uniform1f(glU.H, H); gl.uniform1f(glU.CY, CY);
-    gl.uniform1f(glU.dpr, window.devicePixelRatio || 1); gl.uniform1f(glU.LIM, LIM);
+    gl.uniform1f(glU.dpr, window.devicePixelRatio || 1);
     gl.uniformMatrix3fv(glU.Rt, false, R.flat()); // column-major upload of R's rows = R transpose
     gl.uniform1i(glU.tex, 0);
+    gl.uniform1i(glU.colors, current === COLORS ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -475,15 +633,17 @@ void main() {
     setupCamera();
     ctx.lineCap = ctx.lineJoin = "round";
     const lw = Math.max(1.6, Math.min(3.2, W / 260));
-    const earth = current === EARTH;
+    const earth = current >= EARTH; // Earth or the colour sphere
     glCanvas.hidden = !earth;
     if (earth) {
       ctx.clearRect(0, 0, W, H);
       const toEyeC = norm(sub(eye, C));
       const light = norm(add(add(mul(toEyeC, 1.2), mul(up, 0.9)), mul(rgt, -0.7)));
       sphereScreen = sphereOutline();
-      if (!earthReady) return;
+      if (current === EARTH && !earthReady) return;
       drawEarth(light);
+      handles.S = handles.P = null;
+      if (current === COLORS) return; // just the colours: no outline, ray or points
       // faint outline of the globe
       sphereOutline();
       ctx.strokeStyle = "rgba(90,90,96,0.45)";
@@ -582,6 +742,7 @@ void main() {
     const dpr = window.devicePixelRatio || 1;
     if (w === W && h === H && dpr === DPR) return;
     W = w; H = h; DPR = dpr;
+    closePalette();
     layoutBar();
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -641,7 +802,7 @@ void main() {
   }
   const screenRay = (x, y) => norm(add(add(mul(fwd, F), mul(rgt, x - W / 2)), mul(up, CY - y)));
   function handleAt(x, y) {
-    if (current !== EARTH) return null;
+    if (current < EARTH) return null;
     const near = (q) => q && Math.hypot(q[0] - x, q[1] - y) < 14;
     return near(handles.S) ? "S" : near(handles.P) ? "P" : null;
   }
@@ -683,6 +844,7 @@ void main() {
     spinning = false;
     omega = null;
     samples = [];
+    if (picking) return; // the eyedropper's click is handled below
     dragId = e.pointerId;
     lastPt = [e.offsetX, e.offsetY];
     dragWhat = handleAt(e.offsetX, e.offsetY);
@@ -695,8 +857,10 @@ void main() {
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add("drag");
   });
+  canvas.addEventListener("click", (e) => { if (picking) copyColorAt(e); });
   canvas.addEventListener("pointermove", (e) => {
     if (dragId === null) {
+      if (picking) return;
       canvas.style.cursor = handleAt(e.offsetX, e.offsetY) ? "move" : "";
       return;
     }
