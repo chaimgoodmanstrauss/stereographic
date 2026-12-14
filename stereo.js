@@ -26,9 +26,12 @@
     `<g stroke="#fff" stroke-width="4">${PICK_PATH}</g><g stroke="#000" stroke-width="1.8">${PICK_PATH}</g></svg>`)}") 2 26, crosshair`;
 
   /* ---------- styles (scoped) ---------- */
+  // site font (Plus Jakarta Sans, user 2026-12-08) comes with the kit stylesheet; load it if the page hasn't
+  if (!document.querySelector('link[href*="cgs-ui.css"]'))
+    document.head.appendChild(Object.assign(document.createElement("link"), { rel: "stylesheet", href: "https://chaimgoodmanstrauss.com/cgs-ui.css?v=2026120811" }));
   const style = document.createElement("style");
   style.textContent = `
-#cgs-stereo{position:relative;background:${COL.bg};border-radius:10px;overflow:hidden;font:14px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif;color:${COL.curve};max-width:100%}
+#cgs-stereo{position:relative;background:${COL.bg};border-radius:10px;overflow:hidden;font:14px/1.3 var(--cgs-font);color:${COL.curve};max-width:100%}
 #cgs-stereo .stage{position:relative}
 #cgs-stereo canvas{display:block;width:100%;touch-action:none;cursor:grab;position:relative}
 #cgs-stereo canvas.gl{position:absolute;left:0;top:0;pointer-events:none}
