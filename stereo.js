@@ -1,7 +1,7 @@
 /* Stereographic projection demo — single source.
    Renders into <div id="cgs-stereo"></div>. Vanilla JS + canvas 2D, no dependencies.
    A unit sphere rests on the plane z=0 (south pole at the origin); the north pole N=(0,0,2)
-   is the centre of projection. A polyhedron is projected radially onto the sphere (edges become
+   is the center of projection. A polyhedron is projected radially onto the sphere (edges become
    great-circle arcs) and then stereographically onto the plane (arcs become circular arcs).
    The sphere, plane and viewpoint are fixed; dragging the sphere rotates the polyhedron;
    dragging the plane rotates it so the grabbed point of the projected image stays under the pointer. */
@@ -128,7 +128,7 @@
   }
 
   /* ---------- state ---------- */
-  const C = [0, 0, 1]; // sphere centre (radius 1, resting on z=0)
+  const C = [0, 0, 1]; // sphere center (radius 1, resting on z=0)
   const N = [0, 0, 2]; // projection pole
   const LIM = 150; // plane points farther than this are dropped (well past the canvas edge)
   let poly = build(POLYS[4][1]);
@@ -139,7 +139,7 @@
   let spinning = true;
   let earthPt = null; // Earth mode: the ray's point on the globe, in globe coordinates
   const handles = { S: null, P: null }; // their screen positions when visible
-  let W = 0, H = 0, F = 1, CY = 0, eye, fwd, rgt, up; // CY: screen y of the view centre
+  let W = 0, H = 0, F = 1, CY = 0, eye, fwd, rgt, up; // CY: screen y of the view center
 
   /* ---------- buttons ---------- */
   // simple line drawing of a polyhedron for its button (back edges faint)
@@ -198,10 +198,10 @@
     bar.appendChild(b);
     return b;
   });
-  // Globes: one button in the bar that opens into a palette (Earth, the default, and the colour sphere).
+  // Globes: one button in the bar that opens into a palette (Earth, the default, and the color sphere).
   // The button shows, and selects, the palette's current choice.
   const EARTH = POLYS.length, COLORS = EARTH + 1;
-  /* Colour sphere: the surface of the RGB cube wrapped on the sphere, black and white at opposite poles.
+  /* Color sphere: the surface of the RGB cube wrapped on the sphere, black and white at opposite poles.
      The mean of R, G, B goes evenly from 0 to 1 between the poles, so there are three bands:
      black to R, G, B (a third of the way), on to C, M, Y (two thirds), on to white.
      FADE: "radial" = evenly by angle from the pole; "height" = evenly by height along the axis. */
@@ -213,7 +213,7 @@
     const k = Math.min((1 - g) / Math.max(...q, 1e-6), g / Math.max(-Math.min(...q), 1e-6));
     return q.map((c) => Math.max(0, Math.min(1, g + k * c)));
   }
-  // the colour sphere seen side-on, white pole up and black pole down
+  // the color sphere seen side-on, white pole up and black pole down
   function colorIcon() {
     const n = 102, ss = 3, cv = document.createElement("canvas"), c = cv.getContext("2d");
     cv.width = cv.height = n;
@@ -276,7 +276,7 @@
     palBtn.setAttribute("aria-haspopup", true);
     palBtn.setAttribute("aria-expanded", false);
     palBtn.onclick = () => { select(palChoice); openPalette(); };
-    // standalone: centre cell of the 3×3 grid; WordPress: last
+    // standalone: center cell of the 3×3 grid; WordPress: last
     if (standalone) bar.insertBefore(palBtn, buttons[4]); else bar.append(palBtn);
     buttons.push(palBtn);
     for (const [id, name, icon] of [[EARTH, "Earth", EARTH_ICON], [COLORS, "Colors", colorIcon()]]) {
@@ -295,9 +295,9 @@
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePalette(); });
   }
 
-  // Eyedropper (colour sphere only): while it is the tool, a click copies the colour under the pointer.
+  // Eyedropper (color sphere only): while it is the tool, a click copies the color under the pointer.
   // The button shows the other tool, the one it switches to: eyedropper or hand.
-  let picking = false, hexAt = null; // hexAt: where (clientX, clientY) the colour in the pop-up was picked
+  let picking = false, hexAt = null; // hexAt: where (clientX, clientY) the color in the pop-up was picked
   const pickBtn = document.createElement("button");
   pickBtn.type = "button";
   pickBtn.className = "pick";
@@ -397,14 +397,14 @@ void main() {
   float cov = clamp((1.0 - h) / pw + 0.5, 0.0, 1.0);
   vec3 hv = normalize(light - d);
   vec3 sc = texel(n);
-  // the colour sphere has ambient light only: its colours are shown exactly
+  // the color sphere has ambient light only: its colors are shown exactly
   if (!colors) sc = sc * (0.55 + 0.7 * max(dot(n, light), 0.0)) + 0.25 * pow(max(dot(n, hv), 0.0), 40.0);
   // plane z = 0, pulled back to the sphere by inverse stereographic projection from N
   float tp = d.z < -1e-4 ? -eye.z / d.z : 1e6;
   vec2 P = (eye + tp * d).xy;
   float r2 = dot(P, P), s = 4.0 / (r2 + 4.0);
   vec3 pc = texel(vec3(s * P, 1.0 - 2.0 * s));
-  outc = vec4(mix(pc, sc, cov), 1.0); // exact colours, out to the horizon (which is the image of N)
+  outc = vec4(mix(pc, sc, cov), 1.0); // exact colors, out to the horizon (which is the image of N)
 }`;
   function initEarth() {
     if (gl) return true;
@@ -538,9 +538,9 @@ void main() {
       ctx.stroke();
     }
   }
-  /* Small balls (pole, vertex nubs) are ray-traced per pixel so the grey sphere hides
+  /* Small balls (pole, vertex nubs) are ray-traced per pixel so the gray sphere hides
      exactly the part of each ball that lies inside or behind it. Returns two images:
-     the visible part, and the part the grey sphere hides (shown faintly through it). */
+     the visible part, and the part the gray sphere hides (shown faintly through it). */
   const POLE_RGB = [214, 172, 48], NUB_RGB = [92, 52, 140];
   const scratch = document.createElement("canvas"), sctx = scratch.getContext("2d");
   function traceBall(b, light, toEye) {
@@ -591,7 +591,7 @@ void main() {
     ctx.drawImage(scratch, t.x, t.y, t.cw, t.cw);
   }
 
-  // screen centre and radius of the sphere's silhouette; traces its outline as the current path
+  // screen center and radius of the sphere's silhouette; traces its outline as the current path
   function sphereOutline() {
     const toEye = sub(eye, C), d = len(toEye), c = mul(toEye, 1 / d);
     const cc = add(C, mul(c, 1 / d)), rr = Math.sqrt(1 - 1 / (d * d));
@@ -636,7 +636,7 @@ void main() {
     setupCamera();
     ctx.lineCap = ctx.lineJoin = "round";
     const lw = Math.max(1.6, Math.min(3.2, W / 260));
-    const earth = current >= EARTH; // Earth or the colour sphere
+    const earth = current >= EARTH; // Earth or the color sphere
     glCanvas.hidden = !earth;
     if (earth) {
       ctx.clearRect(0, 0, W, H);
@@ -646,7 +646,7 @@ void main() {
       if (current === EARTH && !earthReady) return;
       drawEarth(light);
       handles.S = handles.P = null;
-      if (current === COLORS) return; // just the colours: no outline, ray or points
+      if (current === COLORS) return; // just the colors: no outline, ray or points
       // faint outline of the globe
       sphereOutline();
       ctx.strokeStyle = "rgba(90,90,96,0.45)";
